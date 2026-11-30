@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.penvire.lab.fga.model.FgaObject;
 import com.penvire.lab.fga.schema.FgaModelType;
-import com.penvire.lab.fga.schema.PlatformRelation;
+import com.penvire.lab.fga.schema.PlatformPermission;
 import com.penvire.lab.fga.schema.PlatformResource;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -18,7 +18,7 @@ class GeneratedFgaSchemaTest {
 
     schema.assertTypesExist(FgaModelType.class);
     assertEquals(schema.types().size(), FgaModelType.values().length);
-    schema.assertExactRelations(FgaModelType.PLATFORM, PlatformRelation.class);
+    schema.assertExactRelations(FgaModelType.PLATFORM, PlatformPermission.class);
   }
 
   @Test

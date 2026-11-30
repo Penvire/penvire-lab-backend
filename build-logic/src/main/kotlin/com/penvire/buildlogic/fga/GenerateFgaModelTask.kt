@@ -13,7 +13,7 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 
 /**
- * Generates typed Java OpenFGA schema classes (`FgaModelType`, `<Type>Relation`, and
+ * Generates typed Java OpenFGA schema classes (`FgaModelType`, `<Type>Permission`, and
  * `<Type>Resource`) from the pinned `dev.penvire.lab:fga-model` JSON artifact (ADR 0010).
  */
 @CacheableTask

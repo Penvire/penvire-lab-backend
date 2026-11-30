@@ -11,7 +11,6 @@ import io.quarkus.vertx.http.runtime.security.HttpAuthenticationMechanism;
 import io.quarkus.vertx.http.runtime.security.HttpCredentialTransport;
 import io.smallrye.mutiny.Uni;
 import io.vertx.ext.web.RoutingContext;
-import io.vertx.ext.web.handler.HttpException;
 import jakarta.enterprise.context.ApplicationScoped;
 import java.util.Set;
 
@@ -44,11 +43,7 @@ public class BearerAuthenticationMechanism implements HttpAuthenticationMechanis
     TokenAuthenticationRequest request =
         new TokenAuthenticationRequest(new TokenCredential(rawToken, "bearer"));
 
-    return identityProviderManager
-        .authenticate(request)
-        .onFailure(JwksUnavailableException.class)
-        .transform(
-            failure -> new HttpException(503, "Authentication service unavailable", failure));
+    return identityProviderManager.authenticate(request);
   }
 
   @Override

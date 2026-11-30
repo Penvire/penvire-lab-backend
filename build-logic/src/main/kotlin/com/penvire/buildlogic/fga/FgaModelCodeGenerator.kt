@@ -7,8 +7,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Generates typed Java `FgaType`, `FgaRelation`, and `FgaResource` definitions from a compiled
- * OpenFGA authorization model JSON (`dev.penvire.lab:fga-model`, ADR 0010).
+ * Generates typed Java `FgaType`, `FgaRelation` (`*Permission`), and `FgaResource` definitions from
+ * a compiled OpenFGA authorization model JSON (`dev.penvire.lab:fga-model`, ADR 0010).
  */
 class FgaModelCodeGenerator(private val packageName: String) {
 
@@ -32,7 +32,7 @@ class FgaModelCodeGenerator(private val packageName: String) {
                 continue
             }
             val pascal = toPascalCase(type.name)
-            files["$packageDir/${pascal}Relation.java"] = renderRelations(type, pascal)
+            files["$packageDir/${pascal}Permission.java"] = renderPermissions(type, pascal)
             files["$packageDir/${pascal}Resource.java"] = renderResource(type, pascal)
         }
 
@@ -134,7 +134,7 @@ class FgaModelCodeGenerator(private val packageName: String) {
 
     private fun renderPackageInfo(): String =
         """
-        /** Generated OpenFGA types, relations, and resources from {@code dev.penvire.lab:fga-model}. */
+        /** Generated OpenFGA types, permissions, and resources from {@code dev.penvire.lab:fga-model}. */
         @NullMarked
         package $packageName;
 
@@ -173,7 +173,7 @@ class FgaModelCodeGenerator(private val packageName: String) {
             .trimMargin() + "\n"
     }
 
-    private fun renderRelations(type: TypeDefinition, pascal: String): String {
+    private fun renderPermissions(type: TypeDefinition, pascal: String): String {
         val constants =
             type.relations.joinToString(",\n") { relation ->
                 "  ${relation.uppercase()}(\"$relation\")"
@@ -184,14 +184,14 @@ class FgaModelCodeGenerator(private val packageName: String) {
         |import com.penvire.lab.fga.model.FgaRelation;
         |import javax.annotation.processing.Generated;
         |
-        |/** Generated OpenFGA relations for type {@code ${type.name}}. */
+        |/** Generated OpenFGA permissions for type {@code ${type.name}}. */
         |@Generated("$GENERATOR_NAME")
-        |public enum ${pascal}Relation implements FgaRelation {
+        |public enum ${pascal}Permission implements FgaRelation {
         |$constants;
         |
         |  private final String fgaRelation;
         |
-        |  ${pascal}Relation(String fgaRelation) {
+        |  ${pascal}Permission(String fgaRelation) {
         |    this.fgaRelation = fgaRelation;
         |  }
         |
