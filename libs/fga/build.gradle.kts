@@ -1,3 +1,6 @@
+import com.diffplug.gradle.spotless.SpotlessExtension
+import com.penvire.buildlogic.fga.GenerateFgaModelTask
+
 plugins {
     id("penvire.quarkus-library")
     id("io.quarkus") version libs.versions.quarkus.get()
@@ -51,6 +54,23 @@ val prepareFgaModel = tasks.register<Sync>("prepareFgaModel") {
     from(writeFgaModelMetadata.map { it.destinationFile.get().asFile.parentFile.parentFile })
 }
 
+val generatedFgaSchemaPath = "generated/sources/fga-model/java/main"
+
+val generateFgaModelSources = tasks.register<GenerateFgaModelTask>("generateFgaModelSources") {
+    group = "fga"
+    description = "Generates Java FgaType, FgaRelation, and FgaResource classes from the pinned fga-model contract."
+    modelFile.set(layout.file(fgaModelFiles.flatMap { it.elements }.map { it.single().asFile }))
+    packageName.set("com.penvire.lab.fga.schema")
+    outputDir.set(layout.buildDirectory.dir(generatedFgaSchemaPath))
+}
+
 sourceSets.main {
+    java.srcDir(generateFgaModelSources.flatMap { it.outputDir })
     resources.srcDir(prepareFgaModel)
+}
+
+extensions.configure<SpotlessExtension> {
+    java {
+        targetExclude(layout.buildDirectory.dir(generatedFgaSchemaPath).map { it.asFileTree })
+    }
 }
