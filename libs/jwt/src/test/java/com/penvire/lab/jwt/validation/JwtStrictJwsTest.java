@@ -139,24 +139,27 @@ class JwtStrictJwsTest {
     var wrongAlgorithmResolver = trustedKey(key, algorithm.other(), JwtType.ACCESS);
     assertRejected(validator(algorithm, wrongAlgorithmResolver), access);
 
-    String refresh =
+    String idToken =
         sign(
             algorithm,
-            header(algorithm).replace("at+jwt", "rt+jwt"),
-            addMember(CLAIMS.strip(), "\"sid\":\"session\",\"family_id\":\"family\""));
+            header(algorithm).replace("at+jwt", "JWT"),
+            """
+            { "sub": "fixture-user", "iss": "https://issuer.example", "aud": "fixture-api",
+              "iat": 1767225600, "exp": 1767225900 }
+            """);
     var bothTypes =
         new JwtValidationPolicy(
             ISSUER,
             Set.of(AUDIENCE),
-            Set.of(JwtType.ACCESS, JwtType.REFRESH),
+            Set.of(JwtType.ACCESS, JwtType.ID),
             Set.of("RS256", "ML-DSA-65"),
             Duration.ZERO);
     var accessOnly = validator(algorithm, trustedKey(key, algorithm, JwtType.ACCESS));
-    var refreshAllowed = validator(algorithm, trustedKey(key, algorithm, JwtType.REFRESH));
+    var idAllowed = validator(algorithm, trustedKey(key, algorithm, JwtType.ID));
 
     assertEquals(
-        "fixture-user", refreshAllowed.validate(refresh, bothTypes).claims().path("sub").asText());
-    assertThrows(JwtVerificationException.class, () -> accessOnly.validate(refresh, bothTypes));
+        "fixture-user", idAllowed.validate(idToken, bothTypes).claims().path("sub").asText());
+    assertThrows(JwtVerificationException.class, () -> accessOnly.validate(idToken, bothTypes));
   }
 
   @ParameterizedTest
@@ -352,8 +355,7 @@ class JwtStrictJwsTest {
     return new JwtValidator(
         Map.of(algorithm.jose, algorithm.verifier(), algorithm.other().jose, unexpectedVerifier),
         CLOCK,
-        resolver,
-        false);
+        resolver);
   }
 
   private static JwtVerificationKeyResolver trustedKey(

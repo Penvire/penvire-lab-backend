@@ -43,16 +43,27 @@ class JwtValidatorTest {
   }
 
   @Test
-  void validatesARefreshTokenWithARealMlDsaSignature() throws Exception {
-    var claims = JwtTestTokens.refreshClaims();
+  void validatesAnIdTokenWithARealMlDsaSignature() throws Exception {
+    var claims = JwtTestTokens.idClaims();
 
     VerifiedJwt result =
-        validator()
-            .validate(JwtTestTokens.refreshToken(claims), JwtTestTokens.refreshPolicy("ML-DSA-65"));
+        validator().validate(JwtTestTokens.idToken(claims), JwtTestTokens.idPolicy("ML-DSA-65"));
 
     assertEquals(claims.toString(), result.claims().toString());
-    assertEquals("session-id", result.claims().path("sid").textValue());
-    assertEquals("refresh-family-id", result.claims().path("family_id").textValue());
+    assertEquals("external-user-subject", result.claims().path("sub").textValue());
+    assertEquals(JwtTestTokens.CLIENT_ID, result.claims().path("aud").textValue());
+    assertFalse(result.claims().has("nonce"));
+  }
+
+  @Test
+  void validatesAnIdTokenWithAnRsaSignatureAndNonce() throws Exception {
+    var claims = JwtTestTokens.idClaims().put("nonce", "login-nonce-123");
+    String token = JwtTestTokens.rsaToken(JwtTestTokens.header(JwtType.ID, "RS256"), claims);
+
+    VerifiedJwt result = validator().validate(token, JwtTestTokens.idPolicy("RS256"));
+
+    assertEquals(claims.toString(), result.claims().toString());
+    assertEquals("login-nonce-123", result.claims().path("nonce").textValue());
   }
 
   @Test
@@ -150,37 +161,22 @@ class JwtValidatorTest {
   }
 
   @Test
-  void rejectsRefreshTokensAtAnAccessTokenBoundary() throws Exception {
-    String token = JwtTestTokens.refreshToken(JwtTestTokens.refreshClaims());
+  void rejectsIdTokensAtAnAccessTokenBoundary() throws Exception {
+    String token = JwtTestTokens.idToken(JwtTestTokens.idClaims());
     var policy =
         JwtTestTokens.policy(
-            Set.of(JwtTestTokens.AUDIENCE), Set.of(JwtType.ACCESS), Set.of("ML-DSA-65"));
+            Set.of(JwtTestTokens.CLIENT_ID), Set.of(JwtType.ACCESS), Set.of("ML-DSA-65"));
 
     assertThrows(JwtVerificationException.class, () -> validator().validate(token, policy));
   }
 
   @Test
-  void rejectsRsaRefreshTokensWhenPqcEnforcementIsEnabled() throws Exception {
-    String token =
-        JwtTestTokens.rsaToken(
-            JwtTestTokens.header(JwtType.REFRESH, "RS256"), JwtTestTokens.refreshClaims());
+  void rejectsAccessTokensAtAnIdTokenBoundary() throws Exception {
+    String token = JwtTestTokens.accessToken(JwtTestTokens.accessClaims());
+    var policy =
+        JwtTestTokens.policy(Set.of(JwtTestTokens.AUDIENCE), Set.of(JwtType.ID), Set.of("RS256"));
 
-    assertThrows(
-        JwtVerificationException.class,
-        () -> validator().validate(token, JwtTestTokens.refreshPolicy("RS256")));
-  }
-
-  @Test
-  void permitsExplicitlyConfiguredRsaRefreshCompatibility() throws Exception {
-    var validator =
-        new JwtValidator(
-            signatureVerifiers(), JwtTestTokens.CLOCK, JwtValidatorTest::resolveKey, false);
-    var claims = JwtTestTokens.refreshClaims();
-    String token = JwtTestTokens.rsaToken(JwtTestTokens.header(JwtType.REFRESH, "RS256"), claims);
-
-    assertEquals(
-        claims.toString(),
-        validator.validate(token, JwtTestTokens.refreshPolicy("RS256")).claims().toString());
+    assertThrows(JwtVerificationException.class, () -> validator().validate(token, policy));
   }
 
   @ParameterizedTest
@@ -333,16 +329,15 @@ class JwtValidatorTest {
   }
 
   @ParameterizedTest
-  @MethodSource("invalidRefreshTextClaims")
-  void rejectsMissingOrInvalidSessionAndFamilyIdentifiers(String field, String value)
-      throws Exception {
-    var claims = JwtTestTokens.refreshClaims();
-    replaceField(claims, field, value);
-    String token = JwtTestTokens.refreshToken(claims);
+  @ValueSource(strings = {"null", "1", "false", "[]", "{}", "\"\"", "\" \""})
+  void rejectsInvalidOptionalNonceOnIdTokens(String value) throws Exception {
+    var claims = JwtTestTokens.idClaims();
+    replaceField(claims, "nonce", value);
+    String token = JwtTestTokens.idToken(claims);
 
     assertThrows(
         JwtVerificationException.class,
-        () -> validator().validate(token, JwtTestTokens.refreshPolicy("ML-DSA-65")));
+        () -> validator().validate(token, JwtTestTokens.idPolicy("ML-DSA-65")));
   }
 
   @Test
@@ -592,10 +587,6 @@ class JwtValidatorTest {
 
   private static Stream<Arguments> invalidAccessTextClaims() {
     return invalidTextFields("iss", "sub", "jti", "client_id");
-  }
-
-  private static Stream<Arguments> invalidRefreshTextClaims() {
-    return invalidTextFields("sid", "family_id");
   }
 
   private static Stream<Arguments> invalidTextFields(String... fields) {

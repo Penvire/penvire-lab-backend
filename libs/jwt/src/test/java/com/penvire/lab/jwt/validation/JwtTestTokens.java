@@ -29,6 +29,7 @@ public final class JwtTestTokens {
 
   static final String ISSUER = "https://identity.example.test";
   static final String AUDIENCE = "tenant-api";
+  static final String CLIENT_ID = "lab-bff";
   static final String KEY_ID = "test-signing-key";
   static final Instant NOW = Instant.parse("2030-01-01T00:00:00Z");
   static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
@@ -57,20 +58,21 @@ public final class JwtTestTokens {
         .put("exp", NOW.plusSeconds(240).getEpochSecond());
   }
 
-  static ObjectNode refreshClaims() {
-    return accessClaims()
-        .put("aud", "identity")
-        .put("jti", "refresh-token-id")
-        .put("sid", "session-id")
-        .put("family_id", "refresh-family-id");
+  static ObjectNode idClaims() {
+    return JSON.createObjectNode()
+        .put("iss", ISSUER)
+        .put("sub", "external-user-subject")
+        .put("aud", CLIENT_ID)
+        .put("iat", NOW.minusSeconds(60).getEpochSecond())
+        .put("exp", NOW.plusSeconds(240).getEpochSecond());
   }
 
   static JwtValidationPolicy accessPolicy() {
     return policy(Set.of(AUDIENCE), Set.of(JwtType.ACCESS), Set.of("RS256"));
   }
 
-  static JwtValidationPolicy refreshPolicy(String algorithm) {
-    return policy(Set.of("identity"), Set.of(JwtType.REFRESH), Set.of(algorithm));
+  static JwtValidationPolicy idPolicy(String algorithm) {
+    return policy(Set.of(CLIENT_ID), Set.of(JwtType.ID), Set.of(algorithm));
   }
 
   static JwtValidationPolicy policy(
@@ -86,12 +88,9 @@ public final class JwtTestTokens {
     return rsaToken(header(JwtType.ACCESS, "RS256"), claims);
   }
 
-  static String refreshToken(ObjectNode claims) throws GeneralSecurityException {
+  static String idToken(ObjectNode claims) throws GeneralSecurityException {
     return signed(
-        header(JwtType.REFRESH, "ML-DSA-65").toString(),
-        claims.toString(),
-        "ML-DSA-65",
-        ML_DSA_KEYS);
+        header(JwtType.ID, "ML-DSA-65").toString(), claims.toString(), "ML-DSA-65", ML_DSA_KEYS);
   }
 
   static String signed(String header, String payload, String jcaAlgorithm, KeyPair keys)

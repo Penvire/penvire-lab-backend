@@ -3,10 +3,11 @@ package com.penvire.lab.identity.application;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.penvire.lab.identity.adapter.out.crypto.jwt.AccessTokenSignerAdapter;
 import com.penvire.lab.identity.adapter.out.crypto.jwt.Signer;
+import com.penvire.lab.identity.adapter.out.crypto.jwt.TokenSignerAdapter;
 import com.penvire.lab.identity.application.port.out.jwt.TokenSignerPort;
 import com.penvire.lab.identity.domain.jwt.AccessTokenClaims;
+import com.penvire.lab.identity.domain.jwt.IdTokenClaims;
 import com.penvire.lab.identity.domain.signingkey.ActiveSigningKey;
 import com.penvire.lab.identity.domain.signingkey.SigningKeyAlgorithm;
 import java.security.KeyPairGenerator;
@@ -62,7 +63,7 @@ class AccessTokenRejectionTest {
   void rejectsACombinedPayloadThatExceedsTheVerifierByteLimit() {
     // Each claim fits the character limit, but together they exceed 16 KiB of UTF-8.
     var claim = "é".repeat(MAX_CLAIM_CHARS);
-    var issuer = issuer(new AccessTokenSignerAdapter(new Signer()));
+    var issuer = issuer(new TokenSignerAdapter(new Signer()));
 
     assertThrows(
         IllegalArgumentException.class, () -> issuer.issueAccessToken(claim, claim, claim));
@@ -74,25 +75,25 @@ class AccessTokenRejectionTest {
       throws Exception {
     var wrongPrivateKey = KeyPairGenerator.getInstance(algorithm).generateKeyPair().getPrivate();
     var mismatched = new ActiveSigningKey(SIGNER.key(), wrongPrivateKey);
-    var signer = new AccessTokenSignerAdapter(new Signer());
+    var signer = new TokenSignerAdapter(new Signer());
     var claims = claimsWithTimes(NOW, NOW, NOW.plusSeconds(300));
 
-    assertThrows(IllegalStateException.class, () -> signer.sign(claims, mismatched));
+    assertThrows(IllegalStateException.class, () -> signer.signAccessToken(claims, mismatched));
   }
 
   @Test
   void refusesToSignAnRs256KeyWithAnMlDsaPrivateKey() throws Exception {
     var wrongPrivateKey = KeyPairGenerator.getInstance("ML-DSA-65").generateKeyPair().getPrivate();
     var mismatched = new ActiveSigningKey(RSA_SIGNER.key(), wrongPrivateKey);
-    var signer = new AccessTokenSignerAdapter(new Signer());
+    var signer = new TokenSignerAdapter(new Signer());
     var claims = claimsWithTimes(NOW, NOW, NOW.plusSeconds(300));
 
-    assertThrows(IllegalStateException.class, () -> signer.sign(claims, mismatched));
+    assertThrows(IllegalStateException.class, () -> signer.signAccessToken(claims, mismatched));
   }
 
   @Test
   void refusesToIssueRs256WhenOnlyAnMlDsaKeySigns() {
-    var issuer = issuer(new AccessTokenSignerAdapter(new Signer()), SIGNER);
+    var issuer = issuer(new TokenSignerAdapter(new Signer()), SIGNER);
 
     assertThrows(
         IllegalStateException.class,
@@ -101,7 +102,7 @@ class AccessTokenRejectionTest {
 
   @Test
   void refusesToIssueMlDsaWhenOnlyAnRs256KeySigns() {
-    var issuer = issuer(new AccessTokenSignerAdapter(new Signer()), RSA_SIGNER);
+    var issuer = issuer(new TokenSignerAdapter(new Signer()), RSA_SIGNER);
 
     assertThrows(
         IllegalStateException.class,
@@ -121,7 +122,18 @@ class AccessTokenRejectionTest {
   }
 
   private static TokenService issuerWithUnreachableSigner() {
-    return issuer((claims, key) -> fail("Invalid claims reached the signer"));
+    return issuer(
+        new TokenSignerPort() {
+          @Override
+          public String signAccessToken(AccessTokenClaims claims, ActiveSigningKey key) {
+            return fail("Invalid claims reached the signer");
+          }
+
+          @Override
+          public String signIdToken(IdTokenClaims claims, ActiveSigningKey key) {
+            return fail("Invalid claims reached the signer");
+          }
+        });
   }
 
   private static TokenService issuer(TokenSignerPort signer) {

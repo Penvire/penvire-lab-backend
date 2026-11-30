@@ -30,7 +30,7 @@ class JwtValidationPolicyTest {
     assertEquals(Set.of("RS256"), policy.allowedAlgorithms());
     assertEquals(skew, policy.clockSkew());
     assertThrows(UnsupportedOperationException.class, () -> policy.audiences().add("other"));
-    assertThrows(UnsupportedOperationException.class, () -> policy.types().add(JwtType.REFRESH));
+    assertThrows(UnsupportedOperationException.class, () -> policy.types().add(JwtType.ID));
     assertThrows(UnsupportedOperationException.class, () -> policy.allowedAlgorithms().add("none"));
   }
 
