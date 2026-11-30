@@ -9,6 +9,8 @@ dependencies {
     implementation(libs.spotless.gradle.plugin)
     // Reads the services' @Audited methods for their audit manifests.
     implementation(libs.jandex)
+    // Parses compiled OpenFGA model JSON to generate typed Java schema classes.
+    implementation(libs.jackson.databind)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
