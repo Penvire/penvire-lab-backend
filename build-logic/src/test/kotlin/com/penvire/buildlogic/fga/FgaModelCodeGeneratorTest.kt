@@ -43,7 +43,7 @@ class FgaModelCodeGeneratorTest {
             setOf(
                 "com/penvire/lab/fga/schema/package-info.java",
                 "com/penvire/lab/fga/schema/FgaModelType.java",
-                "com/penvire/lab/fga/schema/PlatformRelation.java",
+                "com/penvire/lab/fga/schema/PlatformPermission.java",
                 "com/penvire/lab/fga/schema/PlatformResource.java",
             ),
             files.keys,
@@ -61,11 +61,11 @@ class FgaModelCodeGeneratorTest {
             ),
         )
 
-        val relations = files.getValue("com/penvire/lab/fga/schema/PlatformRelation.java")
+        val permissions = files.getValue("com/penvire/lab/fga/schema/PlatformPermission.java")
         assertTrue(
-            relations.contains(
+            permissions.contains(
                 """
-                |public enum PlatformRelation implements FgaRelation {
+                |public enum PlatformPermission implements FgaRelation {
                 |  ACCOUNT_READ("account_read"),
                 |  ADMIN("admin"),
                 |  MANAGE_PLATFORM_GRANTS("manage_platform_grants");
@@ -98,7 +98,7 @@ class FgaModelCodeGeneratorTest {
 
         val files = generator.generate(modelJson)
 
-        assertTrue(files.containsKey("com/penvire/lab/fga/schema/CustomAppRelation.java"))
+        assertTrue(files.containsKey("com/penvire/lab/fga/schema/CustomAppPermission.java"))
         assertTrue(files.containsKey("com/penvire/lab/fga/schema/CustomAppResource.java"))
         assertTrue(
             files
