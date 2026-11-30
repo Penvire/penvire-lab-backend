@@ -204,7 +204,7 @@ class CachingJwksKeyResolverTest {
         () -> resolver.resolve("https://evil.test", "rsa-1", "RS256", JwtType.ACCESS));
     assertThrows(
         JwtVerificationException.class,
-        () -> resolver.resolve(ISSUER, "rsa-1", "RS256", JwtType.REFRESH));
+        () -> resolver.resolve(ISSUER, "rsa-1", "RS256", JwtType.ID));
     assertThrows(
         JwtVerificationException.class,
         () -> resolver.resolve(ISSUER, "rsa-1", "ML-DSA-65", JwtType.ACCESS));

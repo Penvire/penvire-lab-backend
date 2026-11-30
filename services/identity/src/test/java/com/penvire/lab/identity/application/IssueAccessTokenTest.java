@@ -7,8 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.penvire.lab.clock.MutableClock;
-import com.penvire.lab.identity.adapter.out.crypto.jwt.AccessTokenSignerAdapter;
 import com.penvire.lab.identity.adapter.out.crypto.jwt.Signer;
+import com.penvire.lab.identity.adapter.out.crypto.jwt.TokenSignerAdapter;
 import com.penvire.lab.identity.domain.signingkey.SigningKeyAlgorithm;
 import com.penvire.lab.jwt.jws.JwsVerifier;
 import com.penvire.lab.jwt.jws.MLDSA65JwsVerifier;
@@ -203,7 +203,7 @@ class IssueAccessTokenTest {
             new TestJwtConfig(lifetime),
             new TestIdentityConfig(ISSUER),
             clock,
-            new AccessTokenSignerAdapter(new Signer()),
+            new TokenSignerAdapter(new Signer()),
             TestSigningKeys.onlySigner(signingKey));
     JwsVerifier verifier =
         switch (algorithm) {

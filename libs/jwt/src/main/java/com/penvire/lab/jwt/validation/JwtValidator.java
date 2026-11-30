@@ -24,24 +24,13 @@ public class JwtValidator {
 
   private final JwtVerificationKeyResolver keyResolver;
 
-  private final boolean useEnforcedPQCRefreshTokens; // Default true
-
   public JwtValidator(
       Map<String, JwsVerifier> signatureVerifiers,
       Clock clock,
       JwtVerificationKeyResolver keyResolver) {
-    this(signatureVerifiers, clock, keyResolver, true);
-  }
-
-  public JwtValidator(
-      Map<String, JwsVerifier> signatureVerifiers,
-      Clock clock,
-      JwtVerificationKeyResolver keyResolver,
-      boolean useEnforcedPQCRefreshTokens) {
     this.signatureVerifiers = Map.copyOf(signatureVerifiers);
     this.clock = Objects.requireNonNull(clock, "clock");
     this.keyResolver = Objects.requireNonNull(keyResolver, "keyResolver");
-    this.useEnforcedPQCRefreshTokens = useEnforcedPQCRefreshTokens;
   }
 
   public VerifiedJwt validate(String compactJwt, JwtValidationPolicy policy) {
@@ -58,7 +47,7 @@ public class JwtValidator {
       throw new JwtVerificationException("JWT algorithm is not configured");
     }
 
-    JwtType type = validateHeader(header, policy, algorithm);
+    JwtType type = validateHeader(header, policy);
     String keyId = requiredText(header, "kid");
 
     PublicKey publicKey = keyResolver.resolve(policy.issuer(), keyId, algorithm, type);
@@ -83,7 +72,7 @@ public class JwtValidator {
     }
   }
 
-  private JwtType validateHeader(JsonNode header, JwtValidationPolicy policy, String algorithm) {
+  private JwtType validateHeader(JsonNode header, JwtValidationPolicy policy) {
     String typeHeader = requiredText(header, "typ");
 
     JwtType type =
@@ -91,12 +80,6 @@ public class JwtValidator {
             .filter(candidate -> candidate.headerValue().equals(typeHeader))
             .findFirst()
             .orElseThrow(() -> new JwtVerificationException("JWT type is not accepted"));
-
-    if (useEnforcedPQCRefreshTokens
-        && type == JwtType.REFRESH
-        && !"ML-DSA-65".equalsIgnoreCase(algorithm)) {
-      throw new JwtVerificationException("JWT type is not accepted");
-    }
 
     if (header.has("crit")) {
       throw new JwtVerificationException("Critical JWT extension not supported");
@@ -117,19 +100,18 @@ public class JwtValidator {
     }
 
     requiredText(claims, "sub");
-    requiredText(claims, "jti");
-    requiredText(claims, "client_id");
-
     validateAudience(claims.path("aud"), policy);
-    validateTimeClaims(claims, policy.clockSkew(), now);
+    validateTimeClaims(claims, type, policy.clockSkew(), now);
 
     switch (type) {
       case ACCESS -> {
-        // Access tokens can represent users or autonomous services.
+        requiredText(claims, "jti");
+        requiredText(claims, "client_id");
       }
-      case REFRESH -> {
-        requiredText(claims, "sid");
-        requiredText(claims, "family_id");
+      case ID -> {
+        if (claims.has("nonce")) {
+          requiredText(claims, "nonce");
+        }
       }
     }
   }
@@ -166,9 +148,8 @@ public class JwtValidator {
     }
   }
 
-  private void validateTimeClaims(JsonNode claims, Duration skew, Instant now) {
+  private void validateTimeClaims(JsonNode claims, JwtType type, Duration skew, Instant now) {
     Instant expiresAt = requiredNumericDate(claims, "exp");
-    Instant notBefore = requiredNumericDate(claims, "nbf");
     Instant issuedAt = requiredNumericDate(claims, "iat");
 
     if (!expiresAt.isAfter(issuedAt)) {
@@ -183,6 +164,11 @@ public class JwtValidator {
       throw new JwtVerificationException("JWT was issued in the future");
     }
 
+    if (type == JwtType.ID && !claims.has("nbf")) {
+      return;
+    }
+
+    Instant notBefore = requiredNumericDate(claims, "nbf");
     if (!notBefore.isBefore(expiresAt)) {
       throw new JwtVerificationException("JWT validity starts after its usable lifetime");
     }
