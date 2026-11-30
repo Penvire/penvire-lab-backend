@@ -9,9 +9,39 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  build:
-    name: Build
+  modules:
+    runs-on: ubuntu-latest
+    outputs:
+      tasks: ${{ steps.matrix.outputs.tasks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: matrix
+        name: Discover module builds
+        run: |
+          # The root :build task also runs the included build-logic tests.
+          tasks=(:build)
+          for file in services/*/build.gradle.kts libs/*/build.gradle.kts; do
+            module=${file%/build.gradle.kts}
+            tasks+=(":${module//\//:}:build")
+          done
+          tasks_json=$(jq -cn --args '$ARGS.positional' "${tasks[@]}")
+          echo "tasks=$tasks_json" >> "$GITHUB_OUTPUT"
+
+  module:
+    name: ${{ matrix.task }}
+    needs: modules
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.modules.outputs.tasks) }}
     # Ubuntu 26.04 includes OpenSSL 3.5, which supports ML-DSA.
     runs-on: ubuntu-26.04
     steps:
@@ -30,12 +60,14 @@ jobs:
       - name: Build and test
         env:
           RUN_OPENSSL_INTEROP: "1"
+          BUILD_TASK: ${{ matrix.task }}
         run: |
           openssl version
-          ./gradlew build --console=plain
+          ./gradlew "$BUILD_TASK" --build-cache --console=plain
 
       # The build regenerates every audit manifest (ADR 0006); a committed one must match.
       - name: Check audit manifests are up to date
+        if: startsWith(matrix.task, ':services:')
         run: |
           stale=$(git status --porcelain -- ':(glob)services/*/audit-manifest.yaml')
           if [ -n "$stale" ]; then
@@ -44,3 +76,15 @@ jobs:
             echo "::error::Audit manifests are out of date. Run ./gradlew build and commit them."
             exit 1
           fi
+
+  build:
+    name: Build
+    needs: [modules, module]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all module builds
+        env:
+          DISCOVERY: ${{ needs.modules.result }}
+          MODULES: ${{ needs.module.result }}
+        run: test "$DISCOVERY" = success && test "$MODULES" = success
