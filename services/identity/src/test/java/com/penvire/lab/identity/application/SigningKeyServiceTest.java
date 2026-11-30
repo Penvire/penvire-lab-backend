@@ -10,6 +10,7 @@ import com.penvire.lab.clock.MutableClock;
 import com.penvire.lab.identity.domain.signingkey.SigningKey;
 import com.penvire.lab.identity.domain.signingkey.SigningKeyAlgorithm;
 import com.penvire.lab.identity.domain.signingkey.SigningKeyLifetime;
+import com.penvire.lab.security.authorization.Authorizer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -223,7 +224,8 @@ class SigningKeyServiceTest {
             UUID::randomUUID,
             new TestJwtConfig(TOKEN_LIFETIME),
             new TestAuditScope());
-    return new SigningKeyService(signingKeys, clock, lifecycle, new TestJwksConfig(algorithms));
+    return new SigningKeyService(
+        signingKeys, clock, lifecycle, new TestJwksConfig(algorithms), Authorizer.allowAll());
   }
 
   private static SigningKey only(List<SigningKey> keys) {

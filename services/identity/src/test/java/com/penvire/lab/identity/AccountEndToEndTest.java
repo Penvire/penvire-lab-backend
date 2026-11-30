@@ -8,6 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.penvire.lab.fga.FgaClient;
+import com.penvire.lab.fga.model.FgaSubject;
+import com.penvire.lab.fga.model.FgaTuple;
+import com.penvire.lab.fga.schema.PlatformPermission;
+import com.penvire.lab.fga.schema.PlatformResource;
 import com.penvire.lab.identity.adapter.out.persistence.entity.account.AccountEntityRepository;
 import com.penvire.lab.identity.adapter.out.persistence.entity.account.PasswordCredentialEntity;
 import com.penvire.lab.identity.adapter.out.persistence.entity.account.PasswordCredentialEntityRepository;
@@ -20,29 +25,42 @@ import com.penvire.lab.identity.domain.account.Account;
 import com.penvire.lab.identity.domain.account.Email;
 import com.penvire.lab.identity.domain.account.LoginIdentifier;
 import com.penvire.lab.identity.domain.account.Username;
+import com.penvire.lab.security.authorization.CurrentCaller;
 import dev.penvire.lab.identity.events.v1.AuditChange;
 import dev.penvire.lab.identity.events.v1.AuditOutcome;
 import dev.penvire.lab.identity.events.v1.AuditRecorded;
 import io.quarkus.narayana.jta.QuarkusTransaction;
+import io.quarkus.security.ForbiddenException;
+import io.quarkus.security.UnauthorizedException;
+import io.quarkus.security.identity.CurrentIdentityAssociation;
+import io.quarkus.security.runtime.QuarkusSecurityIdentity;
+import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
+import jakarta.enterprise.context.control.ActivateRequestContext;
 import jakarta.inject.Inject;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * End-to-end account lifecycle through Quarkus CDI, transactions, real Argon2id hashing, audit
- * outbox recording, and PostgreSQL constraints.
+ * End-to-end account lifecycle through Quarkus CDI, transactions, real Argon2id hashing, OpenFGA +
+ * scope authorization, audit outbox recording, and PostgreSQL constraints.
  */
 @QuarkusTest
+@QuarkusTestResource(value = IdentityOpenFgaTestResource.class, restrictToAnnotatedClass = true)
 class AccountEndToEndTest {
 
   private static final Email ALICE_EMAIL = new Email("alice@example.com");
   private static final Username ALICE_USERNAME = new Username("alice");
   private static final String PASSWORD_1 = "correct-horse-battery-staple";
   private static final String PASSWORD_2 = "tr0ub4dor-and-three-more";
+  private static final PlatformResource PLATFORM_GLOBAL = PlatformResource.of("global");
+
+  private final List<FgaTuple> grantedTuples = new ArrayList<>();
 
   @Inject CreateAccountUseCase createAccount;
   @Inject AuthenticateAccountUseCase authenticateAccount;
@@ -52,10 +70,16 @@ class AccountEndToEndTest {
   @Inject AccountEntityRepository accountEntities;
   @Inject PasswordCredentialEntityRepository credentialEntities;
   @Inject RecordedIdentityAudits audits;
+  @Inject FgaClient fga;
+  @Inject CurrentIdentityAssociation identityAssociation;
 
   @BeforeEach
   @AfterEach
-  void emptyTables() {
+  void resetState() {
+    if (!grantedTuples.isEmpty()) {
+      fga.delete(List.copyOf(grantedTuples));
+      grantedTuples.clear();
+    }
     audits.clear();
     QuarkusTransaction.requiringNew()
         .run(() -> {
@@ -65,9 +89,11 @@ class AccountEndToEndTest {
   }
 
   @Test
+  @ActivateRequestContext
   void createsAccountStoresArgon2idHashAuthenticatesAndRecordsAudit() {
     Account created = createAccount.create(ALICE_EMAIL, ALICE_USERNAME, PASSWORD_1);
 
+    asUser(created.id(), "account:read");
     assertEquals(Optional.of(created), getAccount.getById(created.id()));
 
     List<PasswordCredentialEntity> stored =
@@ -121,8 +147,13 @@ class AccountEndToEndTest {
   }
 
   @Test
+  @ActivateRequestContext
   void disablingAccountPersistsBlocksAuthRecordsAuditUntilReEnabled() {
     Account created = createAccount.create(ALICE_EMAIL, ALICE_USERNAME, PASSWORD_1);
+    UUID operatorId = UUID.randomUUID();
+    grant(operatorId, PlatformPermission.ACCOUNT_SET_STATUS);
+    grant(operatorId, PlatformPermission.ACCOUNT_READ);
+    asUser(operatorId, "account:read account:write");
 
     Account disabled = changeAccountStatus.disable(created.id());
     assertFalse(disabled.enabled());
@@ -153,8 +184,10 @@ class AccountEndToEndTest {
   }
 
   @Test
+  @ActivateRequestContext
   void changingPasswordRevokesPreviousRecordsAuditAndBlocksReuse() {
     Account created = createAccount.create(ALICE_EMAIL, ALICE_USERNAME, PASSWORD_1);
+    asUser(created.id(), "account:write");
 
     changePassword.changePassword(created.id(), PASSWORD_1, PASSWORD_2);
 
@@ -186,6 +219,99 @@ class AccountEndToEndTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> changePassword.changePassword(created.id(), PASSWORD_2, PASSWORD_1));
+  }
+
+  @Test
+  @ActivateRequestContext
+  void enforcesOpenFgaPermissionsAndScopesAndAuditsDeniedStatusChanges() {
+    Account alice = createAccount.create(ALICE_EMAIL, ALICE_USERNAME, PASSWORD_1);
+    UUID adminId = UUID.randomUUID();
+    UUID unprivilegedId = UUID.randomUUID();
+    grant(adminId, PlatformPermission.ADMIN);
+
+    // Anonymous caller -> 401 and DENIED audit with targetId.
+    asAnonymous();
+    assertThrows(UnauthorizedException.class, () -> changeAccountStatus.disable(alice.id()));
+
+    // OpenFGA admin with read-only token scope -> 403 and DENIED audit with targetId.
+    asUser(adminId, "account:read");
+    assertThrows(ForbiddenException.class, () -> changeAccountStatus.disable(alice.id()));
+
+    // Caller with account:write scope but no OpenFGA grant -> 403 and DENIED audit with targetId.
+    asUser(unprivilegedId, "account:write");
+    assertThrows(ForbiddenException.class, () -> changeAccountStatus.disable(alice.id()));
+    assertThrows(ForbiddenException.class, () -> changeAccountStatus.enable(alice.id()));
+
+    List<RecordedIdentityAudits.Row> disableAudits = audits.ofAction("identity.account.disable");
+    assertEquals(3, disableAudits.size());
+    for (RecordedIdentityAudits.Row row : disableAudits) {
+      assertEquals(AuditOutcome.DENIED, row.event().getOutcome());
+      assertEquals(alice.id().toString(), row.event().getTargetId().toString());
+    }
+
+    List<RecordedIdentityAudits.Row> enableAudits = audits.ofAction("identity.account.enable");
+    assertEquals(1, enableAudits.size());
+    assertEquals(AuditOutcome.DENIED, enableAudits.getFirst().event().getOutcome());
+    assertEquals(alice.id().toString(), enableAudits.getFirst().event().getTargetId().toString());
+
+    // Account stayed enabled throughout.
+    asUser(adminId, "account:read");
+    assertTrue(getAccount.getById(alice.id()).orElseThrow().enabled());
+  }
+
+  @Test
+  @ActivateRequestContext
+  void enforcesReadPermissionAndSelfPasswordChangeScopesEndToEnd() {
+    Account alice = createAccount.create(ALICE_EMAIL, ALICE_USERNAME, PASSWORD_1);
+    UUID strangerId = UUID.randomUUID();
+    UUID readerId = UUID.randomUUID();
+    grant(readerId, PlatformPermission.ACCOUNT_READ);
+
+    // Stranger with account:read cannot read Alice's account.
+    asUser(strangerId, "account:read");
+    assertThrows(ForbiddenException.class, () -> getAccount.getById(alice.id()));
+
+    // Operator with account:read scope AND OpenFGA account_read permission can read Alice.
+    asUser(readerId, "account:read");
+    assertEquals(Optional.of(alice), getAccount.getById(alice.id()));
+
+    // Alice with read-only token cannot change her own password.
+    asUser(alice.id(), "account:read");
+    assertThrows(
+        ForbiddenException.class,
+        () -> changePassword.changePassword(alice.id(), PASSWORD_1, PASSWORD_2));
+
+    // Another user with account:write cannot change Alice's password.
+    asUser(strangerId, "account:write");
+    assertThrows(
+        ForbiddenException.class,
+        () -> changePassword.changePassword(alice.id(), PASSWORD_1, PASSWORD_2));
+
+    List<RecordedIdentityAudits.Row> passwordAudits =
+        audits.ofAction("identity.account.change-password");
+    assertEquals(2, passwordAudits.size());
+    for (RecordedIdentityAudits.Row row : passwordAudits) {
+      assertEquals(AuditOutcome.DENIED, row.event().getOutcome());
+      assertEquals(alice.id().toString(), row.event().getTargetId().toString());
+    }
+  }
+
+  private void grant(UUID userId, PlatformPermission permission) {
+    FgaTuple tuple = FgaTuple.of(FgaSubject.user(userId), permission, PLATFORM_GLOBAL);
+    fga.write(tuple);
+    grantedTuples.add(tuple);
+  }
+
+  private void asUser(UUID userId, String scopes) {
+    identityAssociation.setIdentity(
+        QuarkusSecurityIdentity.builder()
+            .setPrincipal(() -> userId.toString())
+            .addAttribute(CurrentCaller.SCOPES_ATTRIBUTE, scopes)
+            .build());
+  }
+
+  private void asAnonymous() {
+    identityAssociation.setIdentity(QuarkusSecurityIdentity.builder().setAnonymous(true).build());
   }
 
   private static AuditChange requireChange(AuditRecorded event, String path) {

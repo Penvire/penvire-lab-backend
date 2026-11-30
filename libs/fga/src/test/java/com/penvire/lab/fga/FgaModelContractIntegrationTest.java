@@ -28,13 +28,14 @@ class FgaModelContractIntegrationTest {
 
   private static final PlatformResource PLATFORM_GLOBAL = PlatformResource.of("global");
 
-  private static final List<PlatformPermission> ACCOUNT_ACTIONS =
+  private static final List<PlatformPermission> PLATFORM_ACTIONS =
       List.of(
           PlatformPermission.ACCOUNT_READ,
           PlatformPermission.ACCOUNT_START_RECOVERY,
           PlatformPermission.ACCOUNT_SET_STATUS,
           PlatformPermission.ACCOUNT_EDIT_DETAILS,
-          PlatformPermission.ACCOUNT_DELETE);
+          PlatformPermission.ACCOUNT_DELETE,
+          PlatformPermission.REVOKE_SIGNING_KEY);
 
   private static OpenFgaTestServer openfga;
 
@@ -52,7 +53,7 @@ class FgaModelContractIntegrationTest {
 
   @Test
   void exposesPinnedFgaModelMetadataAndCompiledSchema() throws Exception {
-    assertEquals("0.1.0", FgaModel.version());
+    assertEquals("0.1.1", FgaModel.version());
     assertTrue(openfga.apiUrl().toString().startsWith("http://"));
     assertFalse(openfga.storeId().isBlank());
     assertFalse(openfga.authorizationModelId().isBlank());
@@ -79,11 +80,11 @@ class FgaModelContractIntegrationTest {
 
     client.write(FgaTuple.of(admin, PlatformPermission.ADMIN, PLATFORM_GLOBAL));
     client.write(
-        ACCOUNT_ACTIONS.stream()
+        PLATFORM_ACTIONS.stream()
             .map(relation -> FgaTuple.of(operator, relation, PLATFORM_GLOBAL))
             .toList());
 
-    for (FgaRelation action : ACCOUNT_ACTIONS) {
+    for (FgaRelation action : PLATFORM_ACTIONS) {
       assertTrue(client.check(admin, action, PLATFORM_GLOBAL), "admin should hold " + action);
       assertTrue(client.check(operator, action, PLATFORM_GLOBAL), "operator should hold " + action);
     }
@@ -99,12 +100,12 @@ class FgaModelContractIntegrationTest {
   void eachIndividualPlatformAccountGrantAuthorizesOnlyItsOwnAction() {
     FgaClient client = openfga.createStore().client();
 
-    for (FgaRelation granted : ACCOUNT_ACTIONS) {
+    for (FgaRelation granted : PLATFORM_ACTIONS) {
       FgaSubject holder = FgaSubject.user(UUID.randomUUID());
       FgaTuple tuple = FgaTuple.of(holder, granted, PLATFORM_GLOBAL);
       client.write(tuple);
 
-      for (FgaRelation candidate : ACCOUNT_ACTIONS) {
+      for (FgaRelation candidate : PLATFORM_ACTIONS) {
         assertEquals(
             candidate.fgaRelation().equals(granted.fgaRelation()),
             client.check(holder, candidate, PLATFORM_GLOBAL),
@@ -128,7 +129,7 @@ class FgaModelContractIntegrationTest {
 
     client.write(FgaTuple.of(adminUser, PlatformPermission.ADMIN, PLATFORM_GLOBAL));
 
-    for (FgaRelation relation : ACCOUNT_ACTIONS) {
+    for (FgaRelation relation : PLATFORM_ACTIONS) {
       assertFalse(client.check(sameIdClient, relation, PLATFORM_GLOBAL));
       assertFalse(client.check(stranger, relation, PLATFORM_GLOBAL));
     }

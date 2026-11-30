@@ -38,7 +38,8 @@ class FgaModelSchemaTest {
     ACCOUNT_SET_STATUS("account_set_status"),
     ACCOUNT_EDIT_DETAILS("account_edit_details"),
     ACCOUNT_DELETE("account_delete"),
-    MANAGE_PLATFORM_GRANTS("manage_platform_grants");
+    MANAGE_PLATFORM_GRANTS("manage_platform_grants"),
+    REVOKE_SIGNING_KEY("revoke_signing_key");
 
     private final String value;
 
