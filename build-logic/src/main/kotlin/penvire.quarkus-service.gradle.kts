@@ -42,8 +42,11 @@ sourceSets.main {
 }
 
 // Tests export nothing; no collector is needed to run them.
+// Each @TestProfile or restricted test resource restarts Quarkus in the same JVM;
+// Gradle's 512 MB default runs out after a few restarts.
 tasks.withType<Test>().configureEach {
     systemProperty("quarkus.otel.sdk.disabled", "true")
+    maxHeapSize = "1g"
 }
 
 // What the service's @Audited methods record (ADR 0006), committed beside the build file.

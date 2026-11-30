@@ -1,5 +1,7 @@
 package com.penvire.lab.identity.application;
 
+import com.penvire.lab.fga.schema.PlatformPermission;
+import com.penvire.lab.fga.schema.PlatformResource;
 import com.penvire.lab.identity.application.port.in.signingkey.GetJwksSetUseCase;
 import com.penvire.lab.identity.application.port.in.signingkey.RevokeSigningKeyUseCase;
 import com.penvire.lab.identity.application.port.in.signingkey.RotateSigningKeyUseCase;
@@ -8,6 +10,7 @@ import com.penvire.lab.identity.config.JwksConfig;
 import com.penvire.lab.identity.domain.signingkey.SigningKey;
 import com.penvire.lab.identity.domain.signingkey.SigningKeyAlgorithm;
 import com.penvire.lab.identity.domain.signingkey.SigningKeyPhase;
+import com.penvire.lab.security.authorization.Authorizer;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.transaction.Transactional;
 import java.time.Clock;
@@ -19,21 +22,25 @@ import java.util.List;
 @ApplicationScoped
 public class SigningKeyService
     implements GetJwksSetUseCase, RotateSigningKeyUseCase, RevokeSigningKeyUseCase {
+  private static final PlatformResource PLATFORM_GLOBAL = PlatformResource.of("global");
+
   private final SigningKeyPersistencePort signingKeys;
   private final Clock clock;
   private final SigningKeyLifecycle lifecycle;
-
   private final JwksConfig jwksConfig;
+  private final Authorizer authorizer;
 
   public SigningKeyService(
       SigningKeyPersistencePort signingKeys,
       Clock clock,
       SigningKeyLifecycle lifecycle,
-      JwksConfig jwksConfig) {
+      JwksConfig jwksConfig,
+      Authorizer authorizer) {
     this.signingKeys = signingKeys;
     this.clock = clock;
     this.lifecycle = lifecycle;
     this.jwksConfig = jwksConfig;
+    this.authorizer = authorizer;
   }
 
   /** The use case owns the transaction; the persistence adapter requires one. */
@@ -80,6 +87,9 @@ public class SigningKeyService
   @Override
   @Transactional
   public void revoke(SigningKeyAlgorithm algorithm) {
+    authorizer.requirePermission(
+        IdentityScope.SIGNING_KEY_REVOKE, PlatformPermission.REVOKE_SIGNING_KEY, PLATFORM_GLOBAL);
+
     signingKeys.lockRotation();
     var now = clock.instant();
     var signingKey = signingKeys.findSignerAt(algorithm, now);

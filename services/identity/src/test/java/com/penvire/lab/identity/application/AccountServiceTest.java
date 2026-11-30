@@ -7,6 +7,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.penvire.lab.audit.TestAuditScope;
 import com.penvire.lab.clock.MutableClock;
+import com.penvire.lab.fga.FgaClient;
+import com.penvire.lab.fga.FgaUnavailableException;
+import com.penvire.lab.fga.model.FgaObject;
+import com.penvire.lab.fga.model.FgaPrincipal;
+import com.penvire.lab.fga.model.FgaRelation;
+import com.penvire.lab.fga.model.FgaResource;
+import com.penvire.lab.fga.model.FgaSubject;
+import com.penvire.lab.fga.model.FgaTuple;
+import com.penvire.lab.fga.model.FgaType;
+import com.penvire.lab.fga.query.FgaTupleFilter;
+import com.penvire.lab.fga.schema.PlatformPermission;
+import com.penvire.lab.fga.schema.PlatformResource;
 import com.penvire.lab.identity.application.port.out.account.AccountPersistencePort;
 import com.penvire.lab.identity.application.port.out.account.PasswordCredentialPersistencePort;
 import com.penvire.lab.identity.application.port.out.account.PasswordHasherPort;
@@ -16,14 +28,22 @@ import com.penvire.lab.identity.domain.account.LoginIdentifier;
 import com.penvire.lab.identity.domain.account.PasswordCredential;
 import com.penvire.lab.identity.domain.account.PasswordHash;
 import com.penvire.lab.identity.domain.account.Username;
+import com.penvire.lab.security.authorization.Authorizer;
+import com.penvire.lab.security.authorization.Caller;
+import com.penvire.lab.security.authorization.CurrentCaller;
+import com.penvire.lab.security.authorization.DefaultAuthorizer;
+import io.quarkus.security.ForbiddenException;
+import io.quarkus.security.UnauthorizedException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -34,6 +54,7 @@ class AccountServiceTest {
   private static final Username ALICE_USERNAME = new Username("alice");
   private static final String PASSWORD_1 = "correct-horse-battery-staple";
   private static final String PASSWORD_2 = "tr0ub4dor-and-three-more";
+  private static final PlatformResource PLATFORM_GLOBAL = PlatformResource.of("global");
 
   private final MutableClock clock = MutableClock.at(NOW);
   private final InMemoryAccounts accounts = new InMemoryAccounts();
@@ -41,7 +62,13 @@ class AccountServiceTest {
   private final CountingFakeHasher hasher = new CountingFakeHasher();
   private final AccountService service =
       new AccountService(
-          UUID::randomUUID, accounts, credentials, hasher, clock, new TestAuditScope());
+          UUID::randomUUID,
+          accounts,
+          credentials,
+          hasher,
+          clock,
+          new TestAuditScope(),
+          Authorizer.allowAll());
 
   @Test
   void createsEnabledAccountWithActiveHashedCredential() {
@@ -233,6 +260,200 @@ class AccountServiceTest {
         IllegalStateException.class,
         () -> service.changePassword(noPassword.id(), PASSWORD_1, PASSWORD_2));
     assertTrue(credentials.findActiveByAccountId(noPassword.id()).isEmpty());
+  }
+
+  @Test
+  void createAndAuthenticateDoNotRequireAuthorization() {
+    AccountService deniedService = serviceWith(Authorizer.denyAll());
+
+    Account created = deniedService.create(ALICE_EMAIL, ALICE_USERNAME, PASSWORD_1);
+    assertEquals(
+        Optional.of(created),
+        deniedService.authenticate(LoginIdentifier.parse("alice"), PASSWORD_1));
+  }
+
+  @Test
+  void getByIdAllowsSelfWithoutOpenFgaAndRequiresReadScopeAndPermissionForOthers() {
+    Account alice = service.create(ALICE_EMAIL, ALICE_USERNAME, PASSWORD_1);
+    UUID operatorId = UUID.randomUUID();
+    FakeFgaClient fga = new FakeFgaClient();
+
+    AccountService asAliceRead =
+        serviceWith(
+            new DefaultAuthorizer(
+                CurrentCaller.fixed(Caller.user(alice.id(), IdentityScope.ACCOUNT_READ)), fga));
+    assertEquals(Optional.of(alice), asAliceRead.getById(alice.id()));
+    assertEquals(0, fga.checks.size());
+
+    AccountService asAnonymous = serviceWith(new DefaultAuthorizer(CurrentCaller.anonymous(), fga));
+    assertThrows(UnauthorizedException.class, () -> asAnonymous.getById(alice.id()));
+
+    AccountService asOperatorNoScope =
+        serviceWith(new DefaultAuthorizer(CurrentCaller.fixed(Caller.user(operatorId)), fga));
+    assertThrows(ForbiddenException.class, () -> asOperatorNoScope.getById(alice.id()));
+    assertEquals(0, fga.checks.size());
+
+    AccountService asOperatorReadScope =
+        serviceWith(
+            new DefaultAuthorizer(
+                CurrentCaller.fixed(Caller.user(operatorId, IdentityScope.ACCOUNT_READ)), fga));
+    assertThrows(ForbiddenException.class, () -> asOperatorReadScope.getById(alice.id()));
+    assertEquals(1, fga.checks.size());
+
+    fga.grant(
+        FgaTuple.of(FgaSubject.user(operatorId), PlatformPermission.ACCOUNT_READ, PLATFORM_GLOBAL));
+    assertEquals(Optional.of(alice), asOperatorReadScope.getById(alice.id()));
+    assertEquals(2, fga.checks.size());
+  }
+
+  @Test
+  void enableAndDisableRequireWriteScopeAndSetStatusPermissionBeforeAccountLookup() {
+    Account alice = service.create(ALICE_EMAIL, ALICE_USERNAME, PASSWORD_1);
+    UUID operatorId = UUID.randomUUID();
+    UUID unknownAccountId = UUID.randomUUID();
+    FakeFgaClient fga = new FakeFgaClient();
+
+    // Anonymous fails with 401 before touching persistence or OpenFGA.
+    AccountService asAnonymous = serviceWith(new DefaultAuthorizer(CurrentCaller.anonymous(), fga));
+    assertThrows(UnauthorizedException.class, () -> asAnonymous.disable(unknownAccountId));
+    assertThrows(UnauthorizedException.class, () -> asAnonymous.enable(unknownAccountId));
+    assertEquals(0, fga.checks.size());
+
+    // OpenFGA permission alone without account:write scope fails with 403 before DB or OpenFGA.
+    fga.grant(
+        FgaTuple.of(
+            FgaSubject.user(operatorId), PlatformPermission.ACCOUNT_SET_STATUS, PLATFORM_GLOBAL));
+    AccountService asReadOnlyOperator =
+        serviceWith(
+            new DefaultAuthorizer(
+                CurrentCaller.fixed(Caller.user(operatorId, IdentityScope.ACCOUNT_READ)), fga));
+    assertThrows(ForbiddenException.class, () -> asReadOnlyOperator.disable(alice.id()));
+    assertThrows(ForbiddenException.class, () -> asReadOnlyOperator.enable(unknownAccountId));
+    assertTrue(accounts.findById(alice.id()).orElseThrow().enabled());
+    assertEquals(0, fga.checks.size());
+
+    // Scope alone without OpenFGA permission fails with 403 even for an unknown account ID.
+    UUID unprivilegedId = UUID.randomUUID();
+    AccountService asUnprivilegedWrite =
+        serviceWith(
+            new DefaultAuthorizer(
+                CurrentCaller.fixed(Caller.user(unprivilegedId, IdentityScope.ACCOUNT_WRITE)),
+                fga));
+    assertThrows(ForbiddenException.class, () -> asUnprivilegedWrite.disable(unknownAccountId));
+    assertThrows(ForbiddenException.class, () -> asUnprivilegedWrite.enable(unknownAccountId));
+    assertTrue(accounts.findById(alice.id()).orElseThrow().enabled());
+
+    // Both scope and permission allow disable and enable.
+    AccountService asOperatorWrite =
+        serviceWith(
+            new DefaultAuthorizer(
+                CurrentCaller.fixed(Caller.user(operatorId, IdentityScope.ACCOUNT_WRITE)), fga));
+    assertFalse(asOperatorWrite.disable(alice.id()).enabled());
+    assertTrue(asOperatorWrite.enable(alice.id()).enabled());
+  }
+
+  @Test
+  void changePasswordRequiresSelfAndWriteScopeBeforeValidationAndWithoutCallingOpenFga() {
+    Account alice = service.create(ALICE_EMAIL, ALICE_USERNAME, PASSWORD_1);
+    UUID otherUserId = UUID.randomUUID();
+    FakeFgaClient fga = new FakeFgaClient();
+
+    // Anonymous caller rejected with 401 even if newPassword violates length rules.
+    AccountService asAnonymous = serviceWith(new DefaultAuthorizer(CurrentCaller.anonymous(), fga));
+    assertThrows(
+        UnauthorizedException.class,
+        () -> asAnonymous.changePassword(alice.id(), PASSWORD_1, "short"));
+
+    // Read-only token cannot change even its own owner's password.
+    AccountService asAliceReadOnly =
+        serviceWith(
+            new DefaultAuthorizer(
+                CurrentCaller.fixed(Caller.user(alice.id(), IdentityScope.ACCOUNT_READ)), fga));
+    assertThrows(
+        ForbiddenException.class,
+        () -> asAliceReadOnly.changePassword(alice.id(), PASSWORD_1, PASSWORD_2));
+
+    // Another user with write scope cannot change Alice's password (even with short newPassword).
+    AccountService asOtherWrite =
+        serviceWith(
+            new DefaultAuthorizer(
+                CurrentCaller.fixed(Caller.user(otherUserId, IdentityScope.ACCOUNT_WRITE)), fga));
+    assertThrows(
+        ForbiddenException.class,
+        () -> asOtherWrite.changePassword(alice.id(), PASSWORD_1, "short"));
+
+    // Alice with account:write succeeds without touching OpenFGA.
+    AccountService asAliceWrite =
+        serviceWith(
+            new DefaultAuthorizer(
+                CurrentCaller.fixed(Caller.user(alice.id(), IdentityScope.ACCOUNT_WRITE)), fga));
+    asAliceWrite.changePassword(alice.id(), PASSWORD_1, PASSWORD_2);
+    assertEquals(
+        Optional.of(alice), service.authenticate(LoginIdentifier.parse("alice"), PASSWORD_2));
+    assertEquals(0, fga.checks.size());
+  }
+
+  @Test
+  void failsClosedWhenOpenFgaIsUnavailable() {
+    Account alice = service.create(ALICE_EMAIL, ALICE_USERNAME, PASSWORD_1);
+    UUID operatorId = UUID.randomUUID();
+    FakeFgaClient fga = new FakeFgaClient();
+    fga.unavailable = true;
+
+    AccountService asOperator =
+        serviceWith(
+            new DefaultAuthorizer(
+                CurrentCaller.fixed(
+                    Caller.user(
+                        operatorId, IdentityScope.ACCOUNT_READ, IdentityScope.ACCOUNT_WRITE)),
+                fga));
+
+    assertThrows(FgaUnavailableException.class, () -> asOperator.getById(alice.id()));
+    assertThrows(FgaUnavailableException.class, () -> asOperator.disable(alice.id()));
+    assertThrows(FgaUnavailableException.class, () -> asOperator.enable(alice.id()));
+    assertTrue(accounts.findById(alice.id()).orElseThrow().enabled());
+  }
+
+  private AccountService serviceWith(Authorizer authorizer) {
+    return new AccountService(
+        UUID::randomUUID, accounts, credentials, hasher, clock, new TestAuditScope(), authorizer);
+  }
+
+  private static final class FakeFgaClient implements FgaClient {
+    private final Set<FgaTuple> tuples = new HashSet<>();
+    private final List<FgaTuple> checks = new ArrayList<>();
+    private boolean unavailable;
+
+    void grant(FgaTuple tuple) {
+      tuples.add(tuple);
+    }
+
+    @Override
+    public boolean check(FgaPrincipal subject, FgaRelation relation, FgaResource object) {
+      if (unavailable) {
+        throw new FgaUnavailableException("OpenFGA down");
+      }
+      FgaTuple tuple = FgaTuple.of(subject, relation, object);
+      checks.add(tuple);
+      return tuples.contains(tuple);
+    }
+
+    @Override
+    public void writeAndDelete(List<FgaTuple> writes, List<FgaTuple> deletes) {
+      tuples.addAll(writes);
+      tuples.removeAll(deletes);
+    }
+
+    @Override
+    public List<FgaTuple> read(FgaTupleFilter filter) {
+      return List.copyOf(tuples);
+    }
+
+    @Override
+    public List<FgaObject> listObjects(
+        FgaPrincipal subject, FgaRelation relation, FgaType objectType) {
+      return List.of();
+    }
   }
 
   private static final class InMemoryAccounts implements AccountPersistencePort {

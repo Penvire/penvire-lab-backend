@@ -2,6 +2,8 @@ package com.penvire.lab.identity.application;
 
 import com.penvire.lab.audit.AuditScope;
 import com.penvire.lab.audit.Audited;
+import com.penvire.lab.fga.schema.PlatformPermission;
+import com.penvire.lab.fga.schema.PlatformResource;
 import com.penvire.lab.identity.application.port.in.account.AuthenticateAccountUseCase;
 import com.penvire.lab.identity.application.port.in.account.ChangeAccountStatusUseCase;
 import com.penvire.lab.identity.application.port.in.account.ChangePasswordUseCase;
@@ -17,6 +19,7 @@ import com.penvire.lab.identity.domain.account.PasswordCredential;
 import com.penvire.lab.identity.domain.account.PasswordHash;
 import com.penvire.lab.identity.domain.account.Username;
 import com.penvire.lab.persistence.IdGenerator;
+import com.penvire.lab.security.authorization.Authorizer;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.transaction.Transactional;
 import java.time.Clock;
@@ -35,6 +38,7 @@ public class AccountService
   private static final int MIN_PASSWORD_LENGTH = 8;
   private static final int MAX_PASSWORD_LENGTH = 128;
   private static final int PASSWORD_REUSE_LIMIT = 5;
+  private static final PlatformResource PLATFORM_GLOBAL = PlatformResource.of("global");
 
   private final IdGenerator idGenerator;
   private final AccountPersistencePort accounts;
@@ -42,6 +46,7 @@ public class AccountService
   private final PasswordHasherPort passwordHasher;
   private final Clock clock;
   private final AuditScope audit;
+  private final Authorizer authorizer;
 
   private PasswordHash dummyHash;
 
@@ -51,7 +56,8 @@ public class AccountService
       PasswordCredentialPersistencePort passwordCredentials,
       PasswordHasherPort passwordHasher,
       Clock clock,
-      AuditScope audit) {
+      AuditScope audit,
+      Authorizer authorizer) {
     this.idGenerator = idGenerator;
     this.accounts = accounts;
     this.passwordCredentials = passwordCredentials;
@@ -60,6 +66,7 @@ public class AccountService
     this.audit = audit;
 
     this.dummyHash = passwordHasher.hash("DummyHash");
+    this.authorizer = authorizer;
   }
 
   @Override
@@ -94,12 +101,18 @@ public class AccountService
   @Audited(value = "identity.account.change-password")
   public void changePassword(UUID accountId, String currentPassword, String newPassword) {
     Instant now = clock.instant();
+
+    audit.target(accountId.toString());
+    authorizer.requireSelf(accountId, IdentityScope.ACCOUNT_WRITE);
+
     validatePassword(newPassword);
 
     Account account =
-        getById(accountId)
+        accounts
+            .findById(accountId)
             .orElseThrow(
                 () -> new IllegalArgumentException("Account not found")); // Check if account exists
+
     if (!account.enabled()) {
       throw new IllegalStateException("Account is disabled");
     }
@@ -129,8 +142,6 @@ public class AccountService
             idGenerator.next(), accountId, passwordHasher.hash(newPassword), now);
     passwordCredentials.update(active.revoke(now));
     passwordCredentials.insert(newCredential);
-
-    audit.target(accountId.toString());
   }
 
   @Override
@@ -168,6 +179,8 @@ public class AccountService
   @Override
   @Transactional
   public Optional<Account> getById(UUID accountId) {
+    authorizer.requireSelfOrPermission(
+        accountId, IdentityScope.ACCOUNT_READ, PlatformPermission.ACCOUNT_READ, PLATFORM_GLOBAL);
     return accounts.findById(accountId);
   }
 
@@ -178,6 +191,10 @@ public class AccountService
       state = Account.class,
       pathOnly = {"email", "username"})
   public Account enable(UUID accountId) {
+    audit.target(accountId.toString());
+    authorizer.requirePermission(
+        IdentityScope.ACCOUNT_WRITE, PlatformPermission.ACCOUNT_SET_STATUS, PLATFORM_GLOBAL);
+
     Account before =
         accounts
             .findById(accountId)
@@ -186,7 +203,6 @@ public class AccountService
     Account account = before.enable();
     account = accounts.update(account);
 
-    audit.target(account.id().toString());
     audit.state(before, account);
 
     return account;
@@ -199,6 +215,10 @@ public class AccountService
       state = Account.class,
       pathOnly = {"email", "username"})
   public Account disable(UUID accountId) {
+    audit.target(accountId.toString());
+    authorizer.requirePermission(
+        IdentityScope.ACCOUNT_WRITE, PlatformPermission.ACCOUNT_SET_STATUS, PLATFORM_GLOBAL);
+
     Account before =
         accounts
             .findById(accountId)
@@ -207,7 +227,6 @@ public class AccountService
     Account account = before.disable();
     account = accounts.update(account);
 
-    audit.target(account.id().toString());
     audit.state(before, account);
 
     return account;
