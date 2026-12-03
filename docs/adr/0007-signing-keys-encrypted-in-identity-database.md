@@ -1,5 +1,5 @@
 ---
-status: accepted, partly superseded by ADR-0009
+status: accepted, partly superseded by ADR-0009 and ADR-0012
 date: 2026-11-23
 ---
 
