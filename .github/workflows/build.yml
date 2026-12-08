@@ -26,6 +26,7 @@ jobs:
       - id: matrix
         name: Discover module builds
         run: |
+          shopt -s nullglob
           # The root :build task also runs the included build-logic tests.
           tasks=(:build)
           for file in services/*/build.gradle.kts libs/*/build.gradle.kts; do
