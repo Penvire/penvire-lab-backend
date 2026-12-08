@@ -1,0 +1,35 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "bump-minor-pre-major": true,
+  "bump-patch-for-minor-pre-major": true,
+  "initial-version": "0.1.0",
+  "include-component-in-tag": true,
+  "separate-pull-requests": true,
+  "packages": {
+    "services/identity": {
+      "component": "identity"
+    },
+    "services/credentials": {
+      "component": "credentials"
+    },
+    "services/tenant": {
+      "component": "tenant"
+    },
+    "services/engagement": {
+      "component": "engagement"
+    },
+    "services/evidence": {
+      "component": "evidence"
+    },
+    "services/audit": {
+      "component": "audit"
+    },
+    "services/reports": {
+      "component": "reports"
+    },
+    "services/bff": {
+      "component": "bff"
+    }
+  }
+}
