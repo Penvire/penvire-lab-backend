@@ -18,3 +18,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "penvire-lab-backend"
+
+// Libs
+include(":libs:clock")
