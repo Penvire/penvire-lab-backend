@@ -1,0 +1,17 @@
+.codegraph/
+.devenv/
+.devenv.flake.nix
+.direnv/
+.idea/
+.pre-commit-config.yaml
+
+# aislop scan sessions
+.aislop/
+
+# Environment files
+.env
+
+# Gradle
+.gradle
+build
+.kotlin
