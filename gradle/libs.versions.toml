@@ -9,13 +9,13 @@ lombok = "1.18.48"
 mapstruct = "1.6.3"
 lombok-mapstruct-binding = "0.2.0"
 # Pinned by the Quarkus BOM.
-jspecify = "1.0.0"
+jspecify = "1.0.1"
 
 # Static analysis, formatting and coverage.
 errorprone = "2.53.0"
 errorprone-plugin = "5.2.0"
 nullaway = "0.14.4"
-spotless = "8.11.0"
+spotless = "8.12.0"
 google-java-format = "2.0.0"
 jacoco = "0.8.16"
 
@@ -32,7 +32,7 @@ openapi-request-validator = "3.0.0"
 jug = "5.2.0"
 
 # Reads compiled @Audited methods for the audit manifest; the version the Quarkus BOM pins.
-jandex = "3.6.0"
+jandex = "3.6.1"
 
 # Pure-Java cryptography provider (Argon2id password hashing).
 bouncycastle = "1.87"
