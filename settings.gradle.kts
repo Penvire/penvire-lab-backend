@@ -20,6 +20,7 @@ dependencyResolutionManagement {
 rootProject.name = "penvire-lab-backend"
 
 // Libs
+include(":libs:audit")
 include(":libs:clock")
 include(":libs:event")
 include(":libs:observability")
